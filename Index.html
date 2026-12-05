@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CourageX Check-in</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#111;color:#fff;font-family:Arial,Helvetica,sans-serif;text-align:center}
+  .wrap{max-width:480px;margin:0 auto;padding:14px}
+  h1{font-size:24px;margin:8px 0 14px} h1 span{color:#f5c518}
+  input,button{width:100%;padding:13px;font-size:16px;border-radius:10px;border:0;margin-bottom:10px}
+  button{background:#f5c518;font-weight:bold;color:#111;cursor:pointer}
+  label{display:block;font-size:13px;color:#ccc;margin-bottom:10px;text-align:left}
+  label input{margin:4px 0 0;background:#fff;color:#111}
+  #reader{margin-bottom:10px;border-radius:10px;overflow:hidden}
+  #result{padding:16px;border-radius:12px;font-size:18px;margin-bottom:12px;display:none;white-space:pre-line;font-weight:bold}
+  .green{background:#1b7f3a}.orange{background:#b86e00}.red{background:#b3261e}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>COURAGEX <span>CHECK-IN</span></h1>
+  <label>Staff PIN<input type="password" id="pin" inputmode="numeric"></label>
+  <div id="result"></div>
+  <div id="reader"></div>
+  <button id="start">START CAMERA</button>
+  <label>If the camera does not open, take a photo of the QR:
+    <input type="file" id="photo" accept="image/*" capture="environment"></label>
+  <form id="manual">
+    <label>Or type the Membership ID (also works with a USB QR scanner)
+      <input id="code" placeholder="CXG-2026-001" autocomplete="off"></label>
+    <button>LOG IN MEMBER</button>
+  </form>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script>
+// PASTE your web app link between the quotes (the one ending in /exec)
+const API_URL = 'https://script.google.com/macros/s/AKfycby-igxzC41H4I1uTmZruiOo_74qsGqg7r9QQ4iNN8zvArzEoZ_Q0D1I3kGTQ76FNswzpA/exec';
+
+const $ = id => document.getElementById(id);
+let reader, scanning = false, busy = false, last = '', lastAt = 0;
+
+function say(text, color) {
+  $('result').textContent = text;
+  $('result').className = color;
+  $('result').style.display = 'block';
+}
+
+function send(code) {
+  code = code.trim().toUpperCase();
+  if (!code || busy) return;
+  if (!$('pin').value) return say('Enter the staff PIN first.', 'red');
+  if (code === last && Date.now() - lastAt < 5000) return;   // same QR still in view
+  busy = true; last = code; lastAt = Date.now();
+  say('Checking ' + code + '...', 'orange');
+  // text/plain keeps this a simple request that Apps Script accepts
+  fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ pin: $('pin').value, code: code }) })
+    .then(res => res.json())
+    .then(data => {
+      if (!data.ok) { last = ''; return say(data.error, 'red'); }
+      const r = data.result;
+      $('code').value = '';
+      if (!r.found) return say('NOT FOUND\n' + r.id, 'red');
+      const head = r.already ? 'ALREADY LOGGED IN TODAY' : 'LOGGED IN';
+      say(head + ' at ' + r.time + '\n' + r.name + '\n' + r.id + '\nMembership: ' + r.status,
+        r.status === 'Active' ? 'green' : r.status === 'Payment Pending' ? 'orange' : 'red');
+    })
+    .catch(() => { last = ''; say('Could not reach the database. Check the internet and the API_URL link.', 'red'); })
+    .finally(() => { busy = false; lastAt = Date.now(); });
+}
+
+function getReader() {
+  if (!window.Html5Qrcode) throw new Error('Scanner library did not load. Check your internet.');
+  return reader || (reader = new Html5Qrcode('reader'));
+}
+
+$('start').addEventListener('click', async () => {
+  try {
+    if (scanning) {
+      await getReader().stop(); scanning = false; $('start').textContent = 'START CAMERA';
+      return;
+    }
+    await getReader().start({ facingMode: 'environment' }, { fps: 10, qrbox: 230 }, send);
+    scanning = true; $('start').textContent = 'STOP CAMERA';
+  } catch (e) {
+    say('Camera did not open. Allow camera access, or use the photo or ID box below.', 'red');
+  }
+});
+
+$('photo').addEventListener('change', async () => {
+  const file = $('photo').files[0];
+  if (!file) return;
+  try {
+    if (scanning) { await reader.stop(); scanning = false; $('start').textContent = 'START CAMERA'; }
+    last = '';
+    send(await getReader().scanFile(file, false));
+  } catch (e) {
+    say('No QR code found in the photo. Try again, closer and brighter.', 'red');
+  }
+  $('photo').value = '';
+});
+
+$('manual').addEventListener('submit', e => { e.preventDefault(); last = ''; send($('code').value); });
+</script>
+</body>
+</html>
